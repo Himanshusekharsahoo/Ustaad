@@ -1,0 +1,588 @@
+name: Publish USTAAD
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Publication target (validate only, TestPyPI, or production PyPI)"
+        required: true
+        default: "validate"
+        type: choice
+        options:
+          - validate
+          - testpypi
+          - pypi
+      expected_version:
+        description: "Exact package version to build and verify (must match src/ustaad/__init__.py)"
+        required: true
+        default: "0.1.0"
+        type: string
+      confirm_production:
+        description: "Explicit confirmation required to publish to production PyPI"
+        required: true
+        default: false
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: publish-ustaad
+  cancel-in-progress: false
+
+jobs:
+  validate-and-build:
+    name: Validate, Build, and Smoke Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+      wheel_name: ${{ steps.build.outputs.wheel_name }}
+      sdist_name: ${{ steps.build.outputs.sdist_name }}
+      wheel_sha256: ${{ steps.build.outputs.wheel_sha256 }}
+      sdist_sha256: ${{ steps.build.outputs.sdist_sha256 }}
+
+    steps:
+      - name: Enforce repository, branch, and input guards
+        env:
+          REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          GIT_REF: ${{ github.ref }}
+          TARGET: ${{ inputs.target }}
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+          CONFIRM_PRODUCTION: ${{ inputs.confirm_production }}
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+
+          repo = os.environ["REPO"]
+          event = os.environ["EVENT_NAME"]
+          ref = os.environ["GIT_REF"]
+          target = os.environ["TARGET"]
+          version = os.environ["EXPECTED_VERSION"]
+          confirm = os.environ["CONFIRM_PRODUCTION"]
+
+          if repo != "Himanshusekharsahoo/Ustaad":
+              sys.exit(f"REFUSED: Unauthorized repository '{repo}'.")
+          if event != "workflow_dispatch":
+              sys.exit(f"REFUSED: Unauthorized event '{event}'. Only workflow_dispatch is permitted.")
+          if ref != "refs/heads/main":
+              sys.exit(f"REFUSED: Unauthorized ref '{ref}'. Only refs/heads/main is permitted.")
+          if target not in {"validate", "testpypi", "pypi"}:
+              sys.exit(f"REFUSED: Invalid target '{target}'.")
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[a-zA-Z0-9.]*)?", version):
+              sys.exit(f"REFUSED: Invalid expected_version format '{version}'.")
+          if target == "pypi" and confirm != "true":
+              sys.exit("REFUSED: Production PyPI publication requires confirm_production=true.")
+          print(f"Guards passed for {repo}@{ref} target={target} expected_version={version}")
+          PY
+
+      - name: Verify successful CI run for exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys, time, urllib.error, urllib.request
+
+          repo = os.environ["REPO"]
+          sha = os.environ["HEAD_SHA"]
+          token = os.environ["GH_TOKEN"]
+          url = (
+              f"https://api.github.com/repos/{repo}/actions/workflows/ci.yml/runs"
+              f"?head_sha={sha}&branch=main&per_page=20"
+          )
+          headers = {
+              "Accept": "application/vnd.github+json",
+              "Authorization": f"Bearer {token}",
+              "X-GitHub-Api-Version": "2022-11-28",
+          }
+
+          deadline = time.monotonic() + 180
+          while True:
+              req = urllib.request.Request(url, headers=headers)
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as resp:
+                      payload = json.loads(resp.read().decode("utf-8"))
+              except urllib.error.URLError as exc:
+                  sys.exit(f"CI gate failed: unable to query GitHub Actions API ({exc}).")
+
+              runs = [
+                  r for r in payload.get("workflow_runs", [])
+                  if r.get("head_sha") == sha and r.get("head_branch") == "main"
+              ]
+              if any(r.get("status") == "completed" and r.get("conclusion") == "success" for r in runs):
+                  print(f"CI gate passed: verified successful ci.yml run for commit {sha}.")
+                  break
+
+              active = [r for r in runs if r.get("status") in {"queued", "in_progress", "waiting", "pending"}]
+              if active and time.monotonic() < deadline:
+                  print(f"Waiting for active CI run on {sha} to complete...")
+                  time.sleep(15)
+                  continue
+
+              sys.exit(
+                  f"REFUSED: No successful completed ci.yml run found for commit {sha} on main. "
+                  "Wait for CI to pass on this exact commit and manually rerun Publish USTAAD."
+              )
+          PY
+
+      - name: Checkout exact validated commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Verify checked-out commit matches workflow SHA
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          ACTUAL_SHA="$(git rev-parse HEAD)"
+          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "REFUSED: Checked-out SHA ($ACTUAL_SHA) != expected ($EXPECTED_SHA)." >&2
+            exit 1
+          fi
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build and distribution validation tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --upgrade build twine packaging
+
+      - name: Build wheel and sdist cleanly
+        env:
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+        run: |
+          rm -rf dist_build checksums
+          mkdir -p dist_build checksums
+          python -m build --outdir dist_build
+
+      - name: Validate distribution metadata, contents, and checksums
+        id: build
+        env:
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+        run: |
+          python -m twine check --strict dist_build/*
+          python - <<'PY'
+          import hashlib, os, re, sys, tarfile, tomllib, zipfile
+          from pathlib import Path
+          from packaging.metadata import Metadata
+
+          expected_ver = os.environ["EXPECTED_VERSION"]
+          pyproject = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+          if pyproject["project"]["name"] != "ustaad":
+              sys.exit("REFUSED: pyproject.toml project.name must be 'ustaad'.")
+
+          init_text = Path("src/ustaad/__init__.py").read_text(encoding="utf-8")
+          m = re.search(r'__version__\s*=\s*"([^"]+)"', init_text)
+          if not m or m.group(1) != expected_ver:
+              sys.exit(f"REFUSED: src/ustaad/__init__.py version mismatch (expected {expected_ver}).")
+
+          files = sorted(Path("dist_build").iterdir())
+          expected_whl = f"ustaad-{expected_ver}-py3-none-any.whl"
+          expected_sdist = f"ustaad-{expected_ver}.tar.gz"
+          actual_names = [f.name for f in files]
+          if sorted(actual_names) != sorted([expected_whl, expected_sdist]):
+              sys.exit(f"REFUSED: Unexpected dist_build contents: {actual_names}")
+
+          whl_path = Path("dist_build") / expected_whl
+          sdist_path = Path("dist_build") / expected_sdist
+
+          forbidden_substrings = (
+              "docs/development.md",
+              ".artifacts/",
+              ".venv/",
+              ".git/",
+              ".env",
+              ".pem",
+              ".key",
+          )
+
+          with zipfile.ZipFile(whl_path) as zf:
+              names = zf.namelist()
+              for bad in forbidden_substrings:
+                  if any(bad in n for n in names if not n.endswith("/.gitignore")):
+                      sys.exit(f"REFUSED: Forbidden item '{bad}' found in wheel.")
+              for req in (
+                  "ustaad/__init__.py",
+                  "ustaad/cli.py",
+                  "ustaad/templates/workflows/project-health.json",
+              ):
+                  if req not in names:
+                      sys.exit(f"REFUSED: Required file '{req}' missing from wheel.")
+              if not any(n.startswith("ustaad/templates/scaffold/") for n in names):
+                  sys.exit("REFUSED: Bundled scaffold templates missing from wheel.")
+              meta_raw = zf.read(f"ustaad-{expected_ver}.dist-info/METADATA").decode("utf-8")
+              meta = Metadata.from_email(meta_raw, validate=True)
+              if meta.name != "ustaad" or str(meta.version) != expected_ver:
+                  sys.exit("REFUSED: Wheel METADATA name/version mismatch.")
+              if str(meta.requires_python) != ">=3.11":
+                  sys.exit(f"REFUSED: Unexpected wheel Requires-Python: {meta.requires_python}")
+              ep = zf.read(f"ustaad-{expected_ver}.dist-info/entry_points.txt").decode("utf-8")
+              if "ustaad = ustaad.cli:app" not in ep:
+                  sys.exit("REFUSED: Console entry point missing in wheel entry_points.txt.")
+
+          with tarfile.open(sdist_path, "r:gz") as tf:
+              snames = tf.getnames()
+              for bad in forbidden_substrings:
+                  if any(bad in n for n in snames):
+                      sys.exit(f"REFUSED: Forbidden item '{bad}' found in sdist.")
+              pkg_info_raw = tf.extractfile(f"ustaad-{expected_ver}/PKG-INFO").read().decode("utf-8")
+              smeta = Metadata.from_email(pkg_info_raw, validate=True)
+              if smeta.name != "ustaad" or str(smeta.version) != expected_ver:
+                  sys.exit("REFUSED: Sdist PKG-INFO name/version mismatch.")
+
+          whl_sha = hashlib.sha256(whl_path.read_bytes()).hexdigest()
+          sdist_sha = hashlib.sha256(sdist_path.read_bytes()).hexdigest()
+          Path("checksums/SHA256SUMS").write_text(
+              f"{whl_sha}  {expected_whl}\n{sdist_sha}  {expected_sdist}\n",
+              encoding="utf-8",
+          )
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"version={expected_ver}\n")
+              out.write(f"wheel_name={expected_whl}\n")
+              out.write(f"sdist_name={expected_sdist}\n")
+              out.write(f"wheel_sha256={whl_sha}\n")
+              out.write(f"sdist_sha256={sdist_sha}\n")
+          print("Distribution metadata, contents, and SHA-256 checksums verified.")
+          PY
+
+      - name: Verify wheel and sdist in isolated environments outside source checkout
+        env:
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+          WHEEL_NAME: ${{ steps.build.outputs.wheel_name }}
+          SDIST_NAME: ${{ steps.build.outputs.sdist_name }}
+        run: |
+          WORKSPACE_DIR="$PWD"
+          for kind in wheel sdist; do
+            if [ "$kind" = "wheel" ]; then
+              PKG_PATH="${WORKSPACE_DIR}/dist_build/${WHEEL_NAME}"
+            else
+              PKG_PATH="${WORKSPACE_DIR}/dist_build/${SDIST_NAME}"
+            fi
+            VENV_DIR="${RUNNER_TEMP}/verify-${kind}"
+            WORK_DIR="${RUNNER_TEMP}/work-${kind}"
+            rm -rf "$VENV_DIR" "$WORK_DIR"
+            mkdir -p "$WORK_DIR"
+            python -m venv "$VENV_DIR"
+            "${VENV_DIR}/bin/python" -m pip install --upgrade pip
+            "${VENV_DIR}/bin/python" -m pip install "$PKG_PATH"
+
+            (
+              cd "$WORK_DIR"
+              "${VENV_DIR}/bin/python" -m pip check
+              "${VENV_DIR}/bin/python" - <<PY
+          import os, sys, ustaad
+          from pathlib import Path
+          expected_ver = "${EXPECTED_VERSION}"
+          venv_dir = Path("${VENV_DIR}").resolve()
+          pkg_file = Path(ustaad.__file__).resolve()
+          if not pkg_file.is_relative_to(venv_dir):
+              sys.exit(f"REFUSED: Imported ustaad from outside isolated venv: {pkg_file}")
+          if ustaad.__version__ != expected_ver:
+              sys.exit(f"REFUSED: Installed version {ustaad.__version__} != {expected_ver}")
+          print(f"Isolated {os.path.basename('${VENV_DIR}')} import verified: {pkg_file}")
+          PY
+              "${VENV_DIR}/bin/ustaad" --version
+              "${VENV_DIR}/bin/ustaad" --help > /dev/null
+              "${VENV_DIR}/bin/python" -m ustaad --version
+              "${VENV_DIR}/bin/python" -m ustaad --help > /dev/null
+
+              printf '{"a":1}\n' > sample.json
+              printf 'hello world\n' > notes.txt
+              "${VENV_DIR}/bin/ustaad" json validate sample.json --format json > /dev/null
+              "${VENV_DIR}/bin/ustaad" text stats notes.txt --format json > /dev/null
+              "${VENV_DIR}/bin/ustaad" cleanup scan "$WORK_DIR" --format json > /dev/null
+            )
+          done
+
+      - name: Upload validated distribution artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ustaad-dist
+          path: dist_build/
+          retention-days: 5
+          if-no-files-found: error
+
+      - name: Upload artifact SHA-256 checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: ustaad-checksums
+          path: checksums/SHA256SUMS
+          retention-days: 5
+          if-no-files-found: error
+
+  publish-testpypi:
+    name: Publish to TestPyPI
+    needs: validate-and-build
+    if: ${{ inputs.target == 'testpypi' || inputs.target == 'pypi' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/ustaad/
+    permissions:
+      id-token: write
+    outputs:
+      already_published: ${{ steps.check_testpypi.outputs.already_published }}
+
+    steps:
+      - name: Download validated distribution artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: ustaad-dist
+          path: dist
+
+      - name: Download artifact checksums
+        uses: actions/download-artifact@v4
+        with:
+          name: ustaad-checksums
+          path: checksums
+
+      - name: Verify downloaded artifacts and SHA-256 digests
+        env:
+          WHEEL_NAME: ${{ needs.validate-and-build.outputs.wheel_name }}
+          SDIST_NAME: ${{ needs.validate-and-build.outputs.sdist_name }}
+          WHEEL_SHA256: ${{ needs.validate-and-build.outputs.wheel_sha256 }}
+          SDIST_SHA256: ${{ needs.validate-and-build.outputs.sdist_sha256 }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, os, sys
+          from pathlib import Path
+
+          expected = {
+              os.environ["WHEEL_NAME"]: os.environ["WHEEL_SHA256"],
+              os.environ["SDIST_NAME"]: os.environ["SDIST_SHA256"],
+          }
+          actual_files = sorted(p.name for p in Path("dist").iterdir())
+          if actual_files != sorted(expected):
+              sys.exit(f"REFUSED: Artifact list mismatch: {actual_files}")
+          for name, digest in expected.items():
+              got = hashlib.sha256((Path("dist") / name).read_bytes()).hexdigest()
+              if got != digest:
+                  sys.exit(f"REFUSED: Checksum mismatch for {name}.")
+          sums_text = Path("checksums/SHA256SUMS").read_text(encoding="utf-8")
+          for name, digest in expected.items():
+              if f"{digest}  {name}" not in sums_text:
+                  sys.exit(f"REFUSED: SHA256SUMS entry mismatch for {name}.")
+          print("TestPyPI artifact integrity verified.")
+          PY
+
+      - name: Check TestPyPI for existing version and verify digests
+        id: check_testpypi
+        env:
+          VERSION: ${{ needs.validate-and-build.outputs.version }}
+          WHEEL_NAME: ${{ needs.validate-and-build.outputs.wheel_name }}
+          SDIST_NAME: ${{ needs.validate-and-build.outputs.sdist_name }}
+          WHEEL_SHA256: ${{ needs.validate-and-build.outputs.wheel_sha256 }}
+          SDIST_SHA256: ${{ needs.validate-and-build.outputs.sdist_sha256 }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys, urllib.error, urllib.request
+
+          ver = os.environ["VERSION"]
+          expected = {
+              os.environ["WHEEL_NAME"]: os.environ["WHEEL_SHA256"],
+              os.environ["SDIST_NAME"]: os.environ["SDIST_SHA256"],
+          }
+          url = f"https://test.pypi.org/pypi/ustaad/{ver}/json"
+          try:
+              with urllib.request.urlopen(url, timeout=30) as resp:
+                  data = json.loads(resp.read().decode("utf-8"))
+          except urllib.error.HTTPError as exc:
+              if exc.code == 404:
+                  with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+                      out.write("already_published=false\n")
+                  print(f"TestPyPI version {ver} not yet present; proceeding to publish.")
+                  sys.exit(0)
+              sys.exit(f"TestPyPI query failed with HTTP {exc.code}.")
+
+          remote = {u["filename"]: u["digests"]["sha256"] for u in data.get("urls", [])}
+          if remote != expected:
+              sys.exit(
+                  f"REFUSED: TestPyPI already has version {ver} with different artifact digests! "
+                  f"Remote={remote}, Expected={expected}"
+              )
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write("already_published=true\n")
+          print(f"TestPyPI already holds identical artifacts for {ver}; reusing safely.")
+          PY
+
+      - name: Publish to TestPyPI via Trusted Publishing
+        if: ${{ steps.check_testpypi.outputs.already_published != 'true' }}
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          packages-dir: dist/
+          attestations: true
+
+  verify-testpypi:
+    name: Verify Installation from TestPyPI
+    needs: [validate-and-build, publish-testpypi]
+    if: ${{ inputs.target == 'testpypi' || inputs.target == 'pypi' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+
+    steps:
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Wait for TestPyPI propagation, download without deps, verify digest, and install with PyPI deps
+        env:
+          VERSION: ${{ needs.validate-and-build.outputs.version }}
+          WHEEL_NAME: ${{ needs.validate-and-build.outputs.wheel_name }}
+          SDIST_NAME: ${{ needs.validate-and-build.outputs.sdist_name }}
+          WHEEL_SHA256: ${{ needs.validate-and-build.outputs.wheel_sha256 }}
+          SDIST_SHA256: ${{ needs.validate-and-build.outputs.sdist_sha256 }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys, time, urllib.error, urllib.request
+
+          ver = os.environ["VERSION"]
+          expected = {
+              os.environ["WHEEL_NAME"]: os.environ["WHEEL_SHA256"],
+              os.environ["SDIST_NAME"]: os.environ["SDIST_SHA256"],
+          }
+          url = f"https://test.pypi.org/pypi/ustaad/{ver}/json"
+          for attempt in range(1, 13):
+              try:
+                  with urllib.request.urlopen(url, timeout=30) as resp:
+                      data = json.loads(resp.read().decode("utf-8"))
+                  remote = {u["filename"]: u["digests"]["sha256"] for u in data.get("urls", [])}
+                  if remote == expected:
+                      print(f"TestPyPI index propagated (attempt {attempt}).")
+                      sys.exit(0)
+              except urllib.error.HTTPError:
+                  pass
+              time.sleep(10)
+          sys.exit(f"REFUSED: Timed out waiting for TestPyPI propagation of ustaad=={ver}.")
+          PY
+
+          DL_DIR="${RUNNER_TEMP}/testpypi-dl"
+          VENV_DIR="${RUNNER_TEMP}/testpypi-venv"
+          WORK_DIR="${RUNNER_TEMP}/testpypi-work"
+          rm -rf "$DL_DIR" "$VENV_DIR" "$WORK_DIR"
+          mkdir -p "$DL_DIR" "$WORK_DIR"
+
+          python -m pip download --no-deps --index-url https://test.pypi.org/simple/ \
+            --dest "$DL_DIR" "ustaad==${VERSION}"
+
+          python - <<PY
+          import hashlib, sys
+          from pathlib import Path
+          whl = Path("${DL_DIR}") / "${WHEEL_NAME}"
+          if not whl.is_file():
+              sys.exit(f"REFUSED: Expected wheel {whl} not downloaded from TestPyPI.")
+          got = hashlib.sha256(whl.read_bytes()).hexdigest()
+          if got != "${WHEEL_SHA256}":
+              sys.exit("REFUSED: Downloaded TestPyPI wheel SHA-256 mismatch.")
+          print("Downloaded TestPyPI wheel digest verified.")
+          PY
+
+          python -m venv "$VENV_DIR"
+          "${VENV_DIR}/bin/python" -m pip install --upgrade pip
+          "${VENV_DIR}/bin/python" -m pip install "${DL_DIR}/${WHEEL_NAME}"
+
+          (
+            cd "$WORK_DIR"
+            "${VENV_DIR}/bin/python" -m pip check
+            "${VENV_DIR}/bin/ustaad" --version
+            "${VENV_DIR}/bin/ustaad" --help > /dev/null
+            "${VENV_DIR}/bin/python" -m ustaad --version
+            "${VENV_DIR}/bin/python" -m ustaad --help > /dev/null
+            "${VENV_DIR}/bin/python" -c "import ustaad; assert ustaad.__version__ == '${VERSION}'"
+          )
+
+  publish-pypi:
+    name: Publish to Production PyPI
+    needs: [validate-and-build, verify-testpypi]
+    if: ${{ inputs.target == 'pypi' && inputs.confirm_production == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/ustaad/
+    permissions:
+      id-token: write
+
+    steps:
+      - name: Download validated distribution artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: ustaad-dist
+          path: dist
+
+      - name: Download artifact checksums
+        uses: actions/download-artifact@v4
+        with:
+          name: ustaad-checksums
+          path: checksums
+
+      - name: Verify downloaded artifacts and SHA-256 digests
+        env:
+          WHEEL_NAME: ${{ needs.validate-and-build.outputs.wheel_name }}
+          SDIST_NAME: ${{ needs.validate-and-build.outputs.sdist_name }}
+          WHEEL_SHA256: ${{ needs.validate-and-build.outputs.wheel_sha256 }}
+          SDIST_SHA256: ${{ needs.validate-and-build.outputs.sdist_sha256 }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, os, sys
+          from pathlib import Path
+
+          expected = {
+              os.environ["WHEEL_NAME"]: os.environ["WHEEL_SHA256"],
+              os.environ["SDIST_NAME"]: os.environ["SDIST_SHA256"],
+          }
+          actual_files = sorted(p.name for p in Path("dist").iterdir())
+          if actual_files != sorted(expected):
+              sys.exit(f"REFUSED: Artifact list mismatch: {actual_files}")
+          for name, digest in expected.items():
+              got = hashlib.sha256((Path("dist") / name).read_bytes()).hexdigest()
+              if got != digest:
+                  sys.exit(f"REFUSED: Checksum mismatch for {name}.")
+          sums_text = Path("checksums/SHA256SUMS").read_text(encoding="utf-8")
+          for name, digest in expected.items():
+              if f"{digest}  {name}" not in sums_text:
+                  sys.exit(f"REFUSED: SHA256SUMS entry mismatch for {name}.")
+          print("Production PyPI artifact integrity verified.")
+          PY
+
+      - name: Fail closed if version already exists on production PyPI
+        env:
+          VERSION: ${{ needs.validate-and-build.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os, sys, urllib.error, urllib.request
+
+          ver = os.environ["VERSION"]
+          url = f"https://pypi.org/pypi/ustaad/{ver}/json"
+          try:
+              with urllib.request.urlopen(url, timeout=30) as resp:
+                  if resp.status == 200:
+                      sys.exit(
+                          f"REFUSED: Version {ver} already exists on production PyPI. "
+                          "Do not overwrite or replace published releases."
+                      )
+          except urllib.error.HTTPError as exc:
+              if exc.code == 404:
+                  print(f"Production PyPI version {ver} is not yet published; proceeding.")
+                  sys.exit(0)
+              sys.exit(f"Production PyPI query failed with HTTP {exc.code}.")
+          PY
+
+      - name: Publish to Production PyPI via Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+          attestations: true
