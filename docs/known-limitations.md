@@ -4,7 +4,7 @@ USTAAD fails closed and reports incomplete or unavailable data honestly rather t
 
 ## Product Status & Command Availability
 
-- **Pre-release status:** USTAAD is at version `0.1.0.dev0`. It is not yet published on PyPI.
+- **Initial release status:** USTAAD is at version `0.1.0`. It is not yet published on PyPI.
 - **Registered vs. usable commands:** Of the 115 registered toolkit commands, **112** are active and **3** (`cleanup execute`, `cleanup history`, `cleanup restore`) are intentionally disabled.
 
 ## Cleanup Toolkit

@@ -19,7 +19,7 @@ USTAAD is designed as an offline-first, safety-first command-line toolkit:
 
 ## Reporting a Vulnerability
 
-This repository is currently in pre-release (`0.1.0.dev0`) development. If you discover a security concern or unsafe filesystem behavior:
+This repository is currently in initial release (`0.1.0`) development. If you discover a security concern or unsafe filesystem behavior:
 
 1. Do **not** open a public issue or share sensitive reproduction material publicly.
 2. Document the affected command or module, minimal reproduction steps, and observed impact.

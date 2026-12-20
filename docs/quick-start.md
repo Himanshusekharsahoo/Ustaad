@@ -66,7 +66,7 @@ ustaad cleanup scan .
 ustaad cleanup preview .
 ```
 
-> **Note:** `cleanup execute`, `cleanup history`, and `cleanup restore` remain disabled in `0.1.0.dev0`.
+> **Note:** `cleanup execute`, `cleanup history`, and `cleanup restore` remain disabled in `0.1.0`.
 
 ## 5. Use Interactive Mode
 

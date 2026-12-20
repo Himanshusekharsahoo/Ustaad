@@ -2,7 +2,7 @@
 
 **Your Everyday Developer Companion**
 
-> **Status:** Pre-release (`0.1.0.dev0`). USTAAD is currently distributed via authorized local source checkouts or locally built wheel packages. It is not yet published on PyPI.
+> **Status:** Initial release (`0.1.0`). USTAAD is currently distributed via authorized local source checkouts or locally built wheel packages. It is not yet published on PyPI.
 
 USTAAD is a lightweight, offline-first, cross-platform command-line toolkit for everyday developer tasks. It brings 19 focused utility toolkits (115 commands plus an interactive mode) into a single predictable, safety-first CLI.
 

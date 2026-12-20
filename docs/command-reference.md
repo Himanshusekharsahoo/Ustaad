@@ -8,7 +8,7 @@ USTAAD exposes **19 toolkit groups (115 registered commands)** plus **`ustaad in
 
 | Option | Description |
 |---|---|
-| `-V`, `--version` | Show the installed USTAAD version (`0.1.0.dev0`) and exit |
+| `-V`, `--version` | Show the installed USTAAD version (`0.1.0`) and exit |
 | `--help` | Display help information and exit |
 
 ---

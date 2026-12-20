@@ -1,6 +1,6 @@
 # Installation Guide
 
-USTAAD (`0.1.0.dev0`) is currently in pre-release. It is **not published on PyPI** and has no public release downloads. Install it inside an isolated virtual environment using one of the supported local methods below.
+USTAAD (`0.1.0`) is currently in initial release. It is **not published on PyPI** and is distributed through GitHub Releases when release assets are available. Install it inside an isolated virtual environment using one of the supported local methods below.
 
 ## Installation Methods Overview
 
@@ -44,7 +44,7 @@ python -m pip install --upgrade pip
 ### 3A. Install from a Locally Available Wheel
 
 ```powershell
-python -m pip install path\to\ustaad-0.1.0.dev0-py3-none-any.whl
+python -m pip install path\to\ustaad-0.1.0-py3-none-any.whl
 ```
 
 ### 3B. Install from an Authorized Local Source Checkout
@@ -115,7 +115,7 @@ python -m pip install --upgrade pip
 ### 3A. Install from a Locally Available Wheel
 
 ```bash
-python -m pip install /path/to/ustaad-0.1.0.dev0-py3-none-any.whl
+python -m pip install /path/to/ustaad-0.1.0-py3-none-any.whl
 ```
 
 ### 3B. Install from an Authorized Local Source Checkout
@@ -176,7 +176,7 @@ python -m pip install --upgrade pip
 ### 3A. Install from a Locally Available Wheel
 
 ```bash
-python -m pip install /path/to/ustaad-0.1.0.dev0-py3-none-any.whl
+python -m pip install /path/to/ustaad-0.1.0-py3-none-any.whl
 ```
 
 ### 3B. Install from an Authorized Local Source Checkout

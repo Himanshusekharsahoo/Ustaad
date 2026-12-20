@@ -10,7 +10,7 @@ No. File-creating commands (`json format`, `text normalize`, `md clean`, `scaffo
 Those commands are intentionally disabled until full cross-platform transaction and recovery acceptance is completed. `cleanup scan` and `cleanup preview` are available for safe, read-only inspection.
 
 ### How can I install USTAAD today?
-USTAAD (`0.1.0.dev0`) is not yet published on PyPI. Install it inside a virtual environment from an authorized local source checkout or a locally built wheel. See the [Installation Guide](installation.md).
+USTAAD (`0.1.0`) is not yet published on PyPI. Install it inside a virtual environment from an authorized local source checkout or a locally built wheel. See the [Installation Guide](installation.md).
 
 ### Why does `--created-within` exclude files on Linux?
 Python's standard `stat` on Linux does not expose file birth timestamps, and USTAAD never treats POSIX `st_ctime` (inode/metadata change time) as creation time. See [Known Limitations](known-limitations.md).

@@ -48,13 +48,13 @@ Options:
 #### Examples (Syntax-Verified)
 
 ```bash
-# Disabled in 0.1.0.dev0 (returns ExitCode.SAFETY_REFUSAL = 4)
+# Disabled in 0.1.0 (returns ExitCode.SAFETY_REFUSAL = 4)
 ustaad cleanup execute --help
 ```
 
 #### Output & Exit Behavior
 
-This command is intentionally disabled in `0.1.0.dev0` and refuses execution with `ExitCode.SAFETY_REFUSAL` (`4`).
+This command is intentionally disabled in `0.1.0` and refuses execution with `ExitCode.SAFETY_REFUSAL` (`4`).
 
 ### `ustaad cleanup history`
 
@@ -79,13 +79,13 @@ Options:
 #### Examples (Syntax-Verified)
 
 ```bash
-# Disabled in 0.1.0.dev0 (returns ExitCode.SAFETY_REFUSAL = 4)
+# Disabled in 0.1.0 (returns ExitCode.SAFETY_REFUSAL = 4)
 ustaad cleanup history --help
 ```
 
 #### Output & Exit Behavior
 
-This command is intentionally disabled in `0.1.0.dev0` and refuses execution with `ExitCode.SAFETY_REFUSAL` (`4`).
+This command is intentionally disabled in `0.1.0` and refuses execution with `ExitCode.SAFETY_REFUSAL` (`4`).
 
 ### `ustaad cleanup preview`
 
@@ -150,13 +150,13 @@ Options:
 #### Examples (Syntax-Verified)
 
 ```bash
-# Disabled in 0.1.0.dev0 (returns ExitCode.SAFETY_REFUSAL = 4)
+# Disabled in 0.1.0 (returns ExitCode.SAFETY_REFUSAL = 4)
 ustaad cleanup restore --help
 ```
 
 #### Output & Exit Behavior
 
-This command is intentionally disabled in `0.1.0.dev0` and refuses execution with `ExitCode.SAFETY_REFUSAL` (`4`).
+This command is intentionally disabled in `0.1.0` and refuses execution with `ExitCode.SAFETY_REFUSAL` (`4`).
 
 ### `ustaad cleanup scan`
 

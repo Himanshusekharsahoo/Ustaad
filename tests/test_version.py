@@ -15,7 +15,7 @@ import ustaad
 def test_package_version_present_and_pep440() -> None:
     """Package exposes a valid PEP 440 __version__ string."""
     assert isinstance(ustaad.__version__, str)
-    assert ustaad.__version__ == "0.1.0.dev0"
+    assert ustaad.__version__ == "0.1.0"
     assert re.match(r"^\d+\.\d+\.\d+(\.dev\d+)?$", ustaad.__version__)
 
 
