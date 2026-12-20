@@ -172,7 +172,7 @@ jobs:
           python -m twine check --strict dist_build/*
           python - <<'PY'
           import hashlib, os, re, sys, tarfile, tomllib, zipfile
-          from pathlib import Path
+          from pathlib import Path, PurePosixPath
           from packaging.metadata import Metadata
 
           expected_ver = os.environ["EXPECTED_VERSION"]
@@ -195,30 +195,89 @@ jobs:
           whl_path = Path("dist_build") / expected_whl
           sdist_path = Path("dist_build") / expected_sdist
 
-          forbidden_substrings = (
-              "docs/development.md",
-              ".artifacts/",
-              ".venv/",
-              ".git/",
-              ".env",
-              ".pem",
-              ".key",
-          )
+          scaffold_templates = {
+              "express-backend",
+              "fastapi-backend",
+              "node-app",
+              "python-app",
+              "python-cli",
+          }
+          prohibited_parts = {
+              ".git",
+              ".venv",
+              "venv",
+              ".artifacts",
+              "__pycache__",
+              ".pytest_cache",
+              ".ruff_cache",
+              ".mypy_cache",
+              "dist",
+              "build",
+          }
+          prohibited_key_names = {"id_rsa", "id_ed25519"}
+          prohibited_key_suffixes = (".pem", ".key", ".p12", ".pfx")
+
+          def validate_member(raw_member: str, rel_member: str, kind: str) -> None:
+              rel = rel_member.strip("/")
+              if not rel:
+                  return
+              posix = PurePosixPath(rel)
+              parts = posix.parts
+              name = posix.name
+              if prohibited_parts.intersection(parts):
+                  sys.exit(f"REFUSED: Prohibited directory/component in {kind}: {raw_member}")
+              if rel == "docs/development.md":
+                  sys.exit(f"REFUSED: Internal development doc in {kind}: {raw_member}")
+              if name in prohibited_key_names or name.endswith(prohibited_key_suffixes):
+                  sys.exit(f"REFUSED: Prohibited key/certificate file in {kind}: {raw_member}")
+              if name == ".env" or name.startswith(".env."):
+                  expected_prefix = (
+                      ("ustaad", "templates", "scaffold")
+                      if kind == "wheel"
+                      else ("src", "ustaad", "templates", "scaffold")
+                  )
+                  is_allowed_env_example = (
+                      len(parts) == len(expected_prefix) + 2
+                      and parts[: len(expected_prefix)] == expected_prefix
+                      and parts[-2] in scaffold_templates
+                      and name == ".env.example"
+                  )
+                  if not is_allowed_env_example:
+                      sys.exit(f"REFUSED: Prohibited environment file in {kind}: {raw_member}")
+              if name == ".gitignore":
+                  expected_prefix = (
+                      ("ustaad", "templates", "scaffold")
+                      if kind == "wheel"
+                      else ("src", "ustaad", "templates", "scaffold")
+                  )
+                  is_allowed_gitignore = (
+                      (kind == "sdist" and rel == ".gitignore")
+                      or (
+                          len(parts) == len(expected_prefix) + 2
+                          and parts[: len(expected_prefix)] == expected_prefix
+                          and parts[-2] in scaffold_templates
+                      )
+                  )
+                  if not is_allowed_gitignore:
+                      sys.exit(f"REFUSED: Unexpected .gitignore file in {kind}: {raw_member}")
 
           with zipfile.ZipFile(whl_path) as zf:
               names = zf.namelist()
-              for bad in forbidden_substrings:
-                  if any(bad in n for n in names if not n.endswith("/.gitignore")):
-                      sys.exit(f"REFUSED: Forbidden item '{bad}' found in wheel.")
-              for req in (
+              for member in names:
+                  validate_member(member, member, "wheel")
+              required_wheel_files = [
                   "ustaad/__init__.py",
                   "ustaad/cli.py",
+                  "ustaad/templates/workflows/codebase-overview.json",
+                  "ustaad/templates/workflows/environment-dependencies.json",
+                  "ustaad/templates/workflows/pre-push-safety.json",
                   "ustaad/templates/workflows/project-health.json",
-              ):
+                  *(f"ustaad/templates/scaffold/{tpl}/.env.example" for tpl in sorted(scaffold_templates)),
+                  *(f"ustaad/templates/scaffold/{tpl}/.gitignore" for tpl in sorted(scaffold_templates)),
+              ]
+              for req in required_wheel_files:
                   if req not in names:
                       sys.exit(f"REFUSED: Required file '{req}' missing from wheel.")
-              if not any(n.startswith("ustaad/templates/scaffold/") for n in names):
-                  sys.exit("REFUSED: Bundled scaffold templates missing from wheel.")
               meta_raw = zf.read(f"ustaad-{expected_ver}.dist-info/METADATA").decode("utf-8")
               meta = Metadata.from_email(meta_raw, validate=True)
               if meta.name != "ustaad" or str(meta.version) != expected_ver:
@@ -231,10 +290,21 @@ jobs:
 
           with tarfile.open(sdist_path, "r:gz") as tf:
               snames = tf.getnames()
-              for bad in forbidden_substrings:
-                  if any(bad in n for n in snames):
-                      sys.exit(f"REFUSED: Forbidden item '{bad}' found in sdist.")
-              pkg_info_raw = tf.extractfile(f"ustaad-{expected_ver}/PKG-INFO").read().decode("utf-8")
+              sdist_root = f"ustaad-{expected_ver}"
+              for member in snames:
+                  if member == sdist_root:
+                      continue
+                  rel = member.partition("/")[2] if "/" in member else member
+                  validate_member(member, rel, "sdist")
+              sdist_rels = {n.partition("/")[2] for n in snames if "/" in n}
+              for tpl in sorted(scaffold_templates):
+                  for req_tpl in (
+                      f"src/ustaad/templates/scaffold/{tpl}/.env.example",
+                      f"src/ustaad/templates/scaffold/{tpl}/.gitignore",
+                  ):
+                      if req_tpl not in sdist_rels:
+                          sys.exit(f"REFUSED: Required file '{req_tpl}' missing from sdist.")
+              pkg_info_raw = tf.extractfile(f"{sdist_root}/PKG-INFO").read().decode("utf-8")
               smeta = Metadata.from_email(pkg_info_raw, validate=True)
               if smeta.name != "ustaad" or str(smeta.version) != expected_ver:
                   sys.exit("REFUSED: Sdist PKG-INFO name/version mismatch.")
