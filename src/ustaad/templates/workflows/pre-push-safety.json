@@ -1,0 +1,21 @@
+{
+  "schema": "ustaad.workflow",
+  "version": 1,
+  "id": "pre-push-safety",
+  "name": "Pre-push safety review",
+  "description": "Review repository state, staged secrets, environment configuration, and dependency conflicts offline.",
+  "provenance": "Original minimal USTAAD workflow; no external source.",
+  "variables": [
+    {"name": "target", "type": "path", "required": false, "default": "."},
+    {"name": "env_file", "type": "path", "required": false, "default": ".env"}
+  ],
+  "limits": {"max_steps": 5, "max_duration_ms": 30000},
+  "on_failure": "continue",
+  "steps": [
+    {"id": "status", "command": "git.status", "args": {"target": "{{ target }}"}},
+    {"id": "staged", "command": "git.staged", "args": {"target": "{{ target }}", "review": true}},
+    {"id": "secrets", "command": "secrets.staged", "args": {"target": "{{ target }}"}},
+    {"id": "environment", "command": "env.check", "args": {"target": "{{ env_file }}"}},
+    {"id": "conflicts", "command": "deps.conflicts", "args": {"target": "{{ target }}"}}
+  ]
+}

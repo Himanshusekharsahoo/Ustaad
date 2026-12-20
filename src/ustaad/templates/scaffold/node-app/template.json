@@ -1,0 +1,15 @@
+{
+  "schema": "ustaad.scaffold-template",
+  "version": 1,
+  "id": "node-app",
+  "name": "Node.js application",
+  "description": "A minimal Node.js application with a test script.",
+  "runtime": "Node.js 18+",
+  "requirements": ["Node.js 18 or newer", "npm"],
+  "provenance": "Original minimal USTAAD template; no external source.",
+  "variables": [
+    {"name": "project_name", "description": "Project name", "required": true},
+    {"name": "description", "description": "Short project description", "required": false, "default": "A small Node.js application."}
+  ],
+  "files": ["README.md", "package.json", ".env.example", ".gitignore", "src/index.js", "test/index.test.js"]
+}

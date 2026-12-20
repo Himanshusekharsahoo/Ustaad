@@ -1,0 +1,1 @@
+"""Bundled USTAAD package resources."""

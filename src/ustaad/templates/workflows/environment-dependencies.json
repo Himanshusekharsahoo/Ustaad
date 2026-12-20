@@ -1,0 +1,20 @@
+{
+  "schema": "ustaad.workflow",
+  "version": 1,
+  "id": "environment-dependencies",
+  "name": "Environment and dependency diagnostics",
+  "description": "Inspect project environment files, runtime requirements, and dependency evidence offline.",
+  "provenance": "Original minimal USTAAD workflow; no external source.",
+  "variables": [
+    {"name": "target", "type": "path", "required": false, "default": "."},
+    {"name": "env_file", "type": "path", "required": false, "default": ".env"}
+  ],
+  "limits": {"max_steps": 4, "max_duration_ms": 30000},
+  "on_failure": "continue",
+  "steps": [
+    {"id": "environment", "command": "env.check", "args": {"target": "{{ env_file }}"}},
+    {"id": "runtime", "command": "env.dependencies", "args": {"target": "{{ target }}"}},
+    {"id": "tree", "command": "deps.tree", "args": {"target": "{{ target }}", "depth": 3}},
+    {"id": "outdated", "command": "deps.outdated", "args": {"target": "{{ target }}"}}
+  ]
+}

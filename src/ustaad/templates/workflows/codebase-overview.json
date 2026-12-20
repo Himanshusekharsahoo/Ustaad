@@ -1,0 +1,17 @@
+{
+  "schema": "ustaad.workflow",
+  "version": 1,
+  "id": "codebase-overview",
+  "name": "Codebase overview",
+  "description": "Summarize source statistics, languages, largest files, and directory shape offline.",
+  "provenance": "Original minimal USTAAD workflow; no external source.",
+  "variables": [{"name": "target", "type": "path", "required": false, "default": "."}],
+  "limits": {"max_steps": 4, "max_duration_ms": 30000},
+  "on_failure": "stop",
+  "steps": [
+    {"id": "stats", "command": "code.stats", "args": {"target": "{{ target }}"}},
+    {"id": "languages", "command": "code.languages", "args": {"target": "{{ target }}", "by": "lines"}},
+    {"id": "largest", "command": "code.largest", "args": {"target": "{{ target }}", "top": 10}},
+    {"id": "tree", "command": "code.tree", "args": {"target": "{{ target }}", "depth": 3}}
+  ]
+}

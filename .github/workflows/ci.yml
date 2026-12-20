@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - "phase-*"
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ["3.11", "3.12", "3.13"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Set up Node.js for Pyright
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install package and dev dependencies
+        shell: bash
+        run: |
+          python -m venv .venv
+          if [ -x ".venv/bin/python" ]; then
+            PY_BIN=".venv/bin/python"
+            BIN_DIR=".venv/bin"
+          else
+            PY_BIN=".venv/Scripts/python.exe"
+            BIN_DIR=".venv/Scripts"
+          fi
+          "$PY_BIN" -m pip install --upgrade pip
+          "$PY_BIN" -m pip install -e . --group dev
+          "$PY_BIN" -c "import os; print(os.path.abspath('$BIN_DIR'))" >> "$GITHUB_PATH"
+
+      - name: Verify dependency consistency
+        run: python -m pip check
+
+      - name: Record resolved runtime dependencies
+        run: python -m pip show platformdirs
+
+      - name: Ruff lint
+        run: ruff check .
+
+      - name: Ruff format check
+        run: ruff format --check .
+
+      - name: Pyright type check
+        run: pyright
+
+      - name: Run tests with independent coverage evidence
+        run: >-
+          python -m pytest --cov=ustaad --cov-branch
+          --cov-report=term-missing
+          --cov-report=json:coverage.json
+
+      - name: Enforce DEC-043 coverage thresholds
+        run: python scripts/check_coverage.py coverage.json
+
+      - name: Verify offline runtime and CLI
+        run: |
+          python -m pytest -q tests/test_offline_runtime.py
+          python -m ustaad --version
+          python -m ustaad --help
+
+      - name: Build wheel and sdist
+        run: python -m build
+
+      - name: Smoke test built wheel in isolated venv
+        shell: bash
+        run: |
+          SMOKE_VENV="${RUNNER_TEMP}/ustaad-smoke"
+          python -m venv "$SMOKE_VENV"
+          if [ -x "$SMOKE_VENV/bin/python" ]; then
+            PY_BIN="$SMOKE_VENV/bin/python"
+            CLI_BIN="$SMOKE_VENV/bin/ustaad"
+          else
+            PY_BIN="$SMOKE_VENV/Scripts/python.exe"
+            CLI_BIN="$SMOKE_VENV/Scripts/ustaad.exe"
+          fi
+          "$PY_BIN" -m pip install dist/*.whl
+          "$CLI_BIN" --version
+          "$PY_BIN" -m ustaad --version
+          "$CLI_BIN" --help > /dev/null
+          "$PY_BIN" -m ustaad --help > /dev/null

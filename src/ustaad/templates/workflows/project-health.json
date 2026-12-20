@@ -1,0 +1,18 @@
+{
+  "schema": "ustaad.workflow",
+  "version": 1,
+  "id": "project-health",
+  "name": "Project health audit",
+  "description": "Run the read-only Project Toolkit health sequence.",
+  "provenance": "Original minimal USTAAD workflow; no external source.",
+  "variables": [{"name": "target", "type": "path", "required": false, "default": "."}],
+  "limits": {"max_steps": 5, "max_duration_ms": 30000},
+  "on_failure": "stop",
+  "steps": [
+    {"id": "detect", "command": "project.detect", "args": {"target": "{{ target }}"}},
+    {"id": "structure", "command": "project.structure", "args": {"target": "{{ target }}"}},
+    {"id": "dependencies", "command": "project.dependencies", "args": {"target": "{{ target }}"}},
+    {"id": "health", "command": "project.health", "args": {"target": "{{ target }}"}},
+    {"id": "audit", "command": "project.audit", "args": {"target": "{{ target }}"}}
+  ]
+}

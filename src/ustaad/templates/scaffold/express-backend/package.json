@@ -1,0 +1,9 @@
+{
+  "name": "{{ project_name }}",
+  "version": "0.1.0",
+  "description": "{{ description }}",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {"start": "node src/server.js", "test": "node --test"},
+  "dependencies": {"express": "^5.1.0"}
+}

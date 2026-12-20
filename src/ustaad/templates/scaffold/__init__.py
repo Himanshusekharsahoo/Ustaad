@@ -1,0 +1,1 @@
+"""Original offline scaffolding templates."""

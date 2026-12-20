@@ -1,0 +1,15 @@
+{
+  "schema": "ustaad.scaffold-template",
+  "version": 1,
+  "id": "express-backend",
+  "name": "Express backend",
+  "description": "A minimal Express backend with a health route and test skeleton.",
+  "runtime": "Node.js 18+",
+  "requirements": ["Node.js 18 or newer", "npm", "Express"],
+  "provenance": "Original minimal USTAAD template; no external source.",
+  "variables": [
+    {"name": "project_name", "description": "Project name", "required": true},
+    {"name": "description", "description": "Short project description", "required": false, "default": "A small Express backend."}
+  ],
+  "files": ["README.md", "package.json", ".env.example", ".gitignore", "src/app.js", "src/server.js", "test/app.test.js"]
+}

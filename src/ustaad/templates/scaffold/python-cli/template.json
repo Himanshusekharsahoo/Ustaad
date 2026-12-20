@@ -1,0 +1,16 @@
+{
+  "schema": "ustaad.scaffold-template",
+  "version": 1,
+  "id": "python-cli",
+  "name": "Python CLI application",
+  "description": "A minimal Python command-line application with tests.",
+  "runtime": "Python 3.11+",
+  "requirements": ["Python 3.11 or newer"],
+  "provenance": "Original minimal USTAAD template; no external source.",
+  "variables": [
+    {"name": "project_name", "description": "Project name", "required": true},
+    {"name": "package_name", "description": "Import package name", "required": false},
+    {"name": "description", "description": "Short project description", "required": false, "default": "A small Python command-line application."}
+  ],
+  "files": ["README.md", "pyproject.toml", ".env.example", ".gitignore", "src/{{ package_name }}/__init__.py", "src/{{ package_name }}/cli.py", "tests/test_cli.py"]
+}
